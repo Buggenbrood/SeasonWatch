@@ -1,4 +1,4 @@
-# SeasonWatch
+# ![SeasonWatch](static/banner.png)
 
 SeasonWatch is a private German-language TV library for one household. It checks each season against regional subscription data from TMDB and JustWatch and can notify you through ntfy. It requires no Netflix credentials. It does not play video.
 

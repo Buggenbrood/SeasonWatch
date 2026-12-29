@@ -1,9 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 1280" role="img" aria-label="SeasonWatch">
-  <rect width="1280" height="1280" rx="240" fill="#fff"/>
-  <g transform="translate(0 42)">
-    <path fill="#00efbd" d="M233 229a96 94 0 0 1 96-94h622a96 94 0 0 1 96 94Z"/>
-    <path fill="#6078fa" d="M133 381v-10a106 106 0 0 1 106-106h798a106 106 0 0 1 106 106v10q-30-16-68-16H202q-38 0-69 16Z"/>
-    <rect x="69" y="403" width="1137" height="658" rx="128" fill="#07123b"/>
-    <path d="m400 707 179 178 311-312" stroke="#00efbd" stroke-width="126" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
-  </g>
-</svg>
