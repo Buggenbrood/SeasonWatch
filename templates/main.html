@@ -1,4 +1,4 @@
-<!doctype html><html lang="de"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>SeasonWatch</title><link rel="stylesheet" href="/static/style.css"><script defer src="/static/ui.js"></script>
+<!doctype html><html lang="de"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>SeasonWatch</title><link rel="icon" type="image/svg+xml" href="/static/seasonwatch.svg"><link rel="stylesheet" href="/static/style.css"><script defer src="/static/ui.js"></script>
 {% macro form(op,id=0,confirm=false) %}<form method="post" action="/" enctype="multipart/form-data" {% if confirm %}data-confirm="1"{% endif %}><input type=hidden name=csrf value="{{csrf}}"><input type=hidden name=op value="{{op}}"><input type=hidden name=p value="{{p}}"><input type=hidden name=s value="{{id}}">{% endmacro %}
 {% macro btn(op,title,id=0) %}{{form(op,id,op=='remove')}}<button>{{title}}</button></form>{% endmacro %}
 {% macro date(d) %}{{d[8:10]~'.'~d[5:7]~'.'~d[:4]~' '~d[11:16] if d else '–'}}{% endmacro %}
@@ -6,7 +6,7 @@
 {% macro state(k) %}<small class="{{'yes' if k.available else ''}}">{{'Gelistet' if k.available else 'Nicht gelistet' if k.available==0 else 'Unbekannt'}}</small>{% endmacro %}
 {% macro cards(list,tab=false) %}<div class="{{'table' if tab else 'grid'}}">{% for a in list %}<a class=card href="/?s={{a.id}}">{% if a.poster %}<img loading=lazy src="https://image.tmdb.org/t/p/w342{{a.poster}}" alt="">{% endif %}<div><b>{{'★ ' if a.favorite}}{{a.title}}</b><progress value="{{a.percent}}" max=100></progress>{{a.seen}} / {{a.total}} Folgen · {{a.done}} Staffeln gesehen<br>{{a.avail}} gelistet {{'· Neu' if a.new}}<br>{{a.status}} · {{a.prod}}</div></a>{% else %}<p>Noch keine passenden Serien.</p>{% endfor %}</div>{% endmacro %}
 {% macro lineup(list) %}{% for a,k in list %}<a class=row href="/?s={{a.id}}">{% if a.poster %}<img width=48 src="https://image.tmdb.org/t/p/w154{{a.poster}}" alt="">{% endif %}<b>{{a.title}} · Staffel {{k.n}}</b><span>International · {{date(k.air)}}</span>{{state(k)}}</a>{% else %}<p>Keine Einträge.</p>{% endfor %}{% endmacro %}
-{% macro logo() %}<strong><i>▶</i> Season<span>Watch</span></strong>{% endmacro %}
+{% macro logo() %}<strong class="brand"><img src="/static/seasonwatch.svg" width="36" height="36" alt="">Season<span>Watch</span></strong>{% endmacro %}
 <body class="{{c.THEME}}">
 {% if not auth %}<section class=login>{{logo()}}<h1>{{'Administrator einrichten' if setup else 'Anmelden'}}</h1><p>{{msg}}</p>{{form('login')}}<label>Benutzername<input name=name required maxlength=60></label><label>Passwort · mindestens 12 Zeichen<input type=password name=password minlength=12 required></label><button class=primary>{{'Konto anlegen' if setup else 'Anmelden'}}</button></form></section>
 {% else %}
