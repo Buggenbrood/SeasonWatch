@@ -200,7 +200,7 @@ def test_pages():
         data=dict(csrf=csrf(), op="login", name="admin", password="testpassword123"),
     )
     s, _ = c.refresh(2)
-    for i in range(9):
+    for i in range(len(web.pages)):
         assert web.pages[i] in client.get(f"/?p={i}").text
     assert "Der weiße Teufel" in client.get(f"/?s={s}").text
     assert (
@@ -270,3 +270,168 @@ def test_partial_ui(fake):
     c.refresh(2)
     season = web.library(c.settings())[0]["seasons"][0]
     assert season["new"] and not season["done"] and len(season["eps"]) < season["total"]
+
+
+def queue_ids():
+    return [a["id"] for a in web.make_plan(web.library(c.settings()))[0]]
+
+
+def add_show(title, started=True):
+    s = c.sql(
+        "insert into series(title,original,genres,baseline) values(?,?,'',1)",
+        title,
+        title,
+    )
+    k = c.sql(
+        "insert into seasons(s,n,total,known,available,ever) values(?,1,1,1,1,1)", s
+    )
+    e = c.sql("insert into episodes(k,n,title) values(?,1,'Pilot')", k)
+    if started:
+        c.sql("insert into watch_progress(e,seen) values(?,1)", e)
+    return s
+
+
+def release(s, n=2):
+    k = c.sql("insert into seasons(s,n,total,known,available) values(?,?,1,0,0)", s, n)
+    e = c.sql("insert into episodes(k,n,title) values(?,1,'Neustart')", k)
+    c.observe(
+        c.one("select * from seasons where id=?", k), True, c.settings(), "Start", True
+    )
+    return e
+
+
+def test_priority_fifo_and_retained_wishlist():
+    normal = add_show("Z", False)
+    first = add_show("Beta")
+    second = add_show("Alpha")
+    later = add_show("A", False)
+    for s in (normal, second, later, normal):
+        c.remember(s)
+    assert queue_ids() == [normal, later]
+    e = release(first)
+    release(second)
+    release(first, 3)
+    c.engine.dispose()
+    assert queue_ids() == [first, second, normal, later]
+    c.sql("insert into watch_progress(e,seen) values(?,1)", e)
+    assert queue_ids() == [second, first, normal, later]
+    assert [a["id"] for a in web.make_plan(web.library(c.settings()))[1]] == [
+        normal,
+        second,
+        later,
+    ]
+
+
+@pytest.mark.parametrize(
+    "reason", ["Pausiert", "Abgebrochen", "archive", "tracked", "never-started"]
+)
+def test_priority_exclusions(reason):
+    s = add_show("Serie", reason != "never-started")
+    if reason == "archive":
+        c.sql("update series set archive=1")
+    elif reason == "tracked":
+        c.sql("update series set tracked=0")
+    else:
+        c.sql("update series set status=?", reason)
+    release(s)
+    assert not queue_ids()
+    assert not c.sql("select * from plan_priority")
+
+
+def test_plan_from_playback_without_wishlist(fake):
+    fake[1] = True
+    c.ingest(c.preview(raw), {"Dark": 2})
+    s = c.one("select id from series")["id"]
+    assert not queue_ids()
+    fake[2] = False
+    c.refresh(2)
+    assert not queue_ids()
+    fake[2] = True
+    c.refresh(2)
+    assert queue_ids() == [s]
+    fake[2] = "error"
+    c.refresh(2)
+    assert queue_ids() == [s]
+    fake[2] = True
+    c.refresh(2)
+    assert len(c.sql("select * from plan_priority")) == 1
+    assert not c.sql("select * from watch_progress")
+
+
+def test_plan_caught_up_and_new_season(fake):
+    fake[1] = True
+    s, _ = c.refresh(2)
+    c.remember(s)
+    assert queue_ids() == [s]
+    c.sql("insert into episodes(k,n) select id,2 from seasons")
+    c.sql("insert into watch_progress(e,seen) select id,1 from episodes")
+    assert not queue_ids()
+    fake[2] = True
+    c.refresh(2)
+    plan, wishlist = web.make_plan(web.library(c.settings()))
+    assert plan == wishlist and plan[0]["priority"]["n"] == 2
+    c.sql("delete from series")
+    assert not c.sql("select * from watchlist") and not c.sql(
+        "select * from plan_priority"
+    )
+
+
+def test_plan_restore_legacy_and_new():
+    s = add_show("Test")
+    c.remember(s)
+    release(s)
+    obj = web.export()
+    web.restore(dict(obj, settings=[]), True)
+    assert queue_ids() == [s]
+    del obj["watchlist"], obj["plan_priority"]
+    web.restore(obj)
+    assert c.one("select s from watchlist")["s"] == s
+
+
+def test_plan_forms():
+    c.sql("delete from users")
+    client = TestClient(web.app)
+
+    def submit(op, **params):
+        csrf = re.search(r'name=csrf value="([^"]+)', client.get("/").text)[1]
+        return client.post("/", data=dict(csrf=csrf, op=op, **params))
+
+    submit("login", name="admin", password="testpassword123")
+    submit("add", tmdb=2)
+    s = c.one("select id from series")["id"]
+    assert queue_ids() == [s]
+    assert "Dark" in client.get("/?p=10").text
+    submit("forget", s=s, p=10)
+    assert not queue_ids()
+    submit("remember", s=s)
+    assert queue_ids() == [s]
+    submit("dismiss", s=s, p=9)
+    assert not queue_ids()
+    assert c.one("select id from series")["id"] == s
+
+
+def test_plan_hides_future_episodes_until_release():
+    s = add_show("Serie")
+    c.remember(s)
+    c.sql("update seasons set total=2")
+    e = c.sql("insert into episodes(k,n,air) select id,2,'2099-12-31' from seasons")
+    assert not queue_ids()
+    c.sql("update episodes set air='2020-01-01' where id=?", e)
+    assert queue_ids() == [s]
+
+
+def test_upgrade_existing_watchlist(tmp_path):
+    engine = c.create_engine(f"sqlite:///{tmp_path / 'legacy.db'}")
+    with engine.begin() as conn:
+        config = c.Config("alembic.ini")
+        config.attributes["connection"] = conn
+        c.command.upgrade(config, "001")
+        conn.exec_driver_sql("insert into users(name) values('admin')")
+        conn.exec_driver_sql(
+            "insert into series(title,status) values ('Z','Merkliste'), ('B','Pausiert'), ('A','Merkliste')"
+        )
+        c.command.upgrade(config, "head")
+        assert conn.exec_driver_sql(
+            "select s from watchlist order by id"
+        ).scalars().all() == [1, 3]
+        assert conn.exec_driver_sql("select count(*) from series").scalar() == 3

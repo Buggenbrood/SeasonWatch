@@ -223,6 +223,27 @@ def notice(s, i, msg):
     )
 
 
+def remember(series_id):
+    sql("insert or ignore into watchlist(s) values(?)", series_id)
+
+
+def prioritize(k):
+    # A playback counts as a start, but is never a completion.
+    if k["n"] <= 1 or k["ever"]:
+        return
+    sql(
+        """insert or ignore into plan_priority(k)
+        select ? from series a
+        where a.id=? and a.tracked=1 and a.archive=0
+        and a.status not in ('Pausiert','Abgebrochen')
+        and (exists(select 1 from watch_history where s=a.id)
+          or exists(select 1 from seasons join episodes on k=seasons.id
+                    join watch_progress on e=episodes.id where s=a.id and seen=1))""",
+        k["id"],
+        k["s"],
+    )
+
+
 def observe(k, value, c, msg, notify):
     if value is None:
         sql("update seasons set available=null where id=?", k["id"])
@@ -237,6 +258,7 @@ def observe(k, value, c, msg, notify):
             now(),
         )
         if value and notify and (k["known"] == 0 or k["novel"]) and not complete(k):
+            prioritize(k)
             notice(
                 k["s"],
                 5 if k["ever"] else 0,
@@ -266,7 +288,7 @@ def refresh(t, initial=False):
     old = one("select * from series where tmdb=?", t)
     notify = bool(old.get("baseline") and old["tracked"])
     with tx():
-        sql("insert or ignore into series(tmdb) values(?)", t)
+        sql("insert or ignore into series(tmdb,status) values(?,'Nicht begonnen')", t)
         s = one("select id from series where tmdb=?", t)["id"]
         sql(
             "update series set title=?,original=?,description=?,poster=?,backdrop=?,genres=?,score=?,production=?,year=? where id=?",
@@ -467,6 +489,10 @@ def ingest(rows, choices):
             or refresh(t, True)[0]
         )
         with tx():
+            sql(
+                "update series set status='In Bearbeitung' where id=? and status='Nicht begonnen'",
+                s,
+            )
             sql("insert or replace into import_mappings values(?,?)", name, s)
             for r in rows:
                 if name != r["name"] or r["n"] is None:
@@ -556,7 +582,9 @@ def check(t=None, auto=False):
         else [
             x["tmdb"]
             for x in sql(
-                "select tmdb from series" + (" where tracked=1" if auto else "")
+                "select tmdb from series"
+                + (" where tracked=1" if auto else "")
+                + " order by id"
             )
         ]
     )

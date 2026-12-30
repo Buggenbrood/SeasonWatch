@@ -34,6 +34,21 @@ No API credentials are required to start. By default a secret is generated in da
 
 TMDB_LANGUAGE defaults to de-DE with English fallback. The web UI stays German. Show and season metadata are saved locally. Posters and backdrops load in the browser from image.tmdb.org, which receives the viewer's IP address. Search terms and series IDs are sent to TMDB. No analytics are installed.
 
+## Watchlist and automatic viewing order
+
+Open **Merkliste** to see saved shows. Adding a TV show through TMDB search saves it to this list. For an existing library entry choose **Auf die Merkliste** on its detail page. On upgrade, SeasonWatch brings over existing entries with the personal status **Merkliste**, ordered by their library IDs. Adding the same show twice keeps its position.
+
+**Serienplan** combines two queues, with each show displayed once.
+
+1. New subscription seasons of shows you have already started come first. The first detected season gets the first slot. Subsequent arrivals go behind earlier ones, even if they have an earlier international air date. Within a scheduled check shows are processed by ascending library ID. The queue order persists across restarts.
+2. Saved shows follow in the order you added them. You can save a title before it is listed. Its row then indicates that availability is unconfirmed or it is not currently listed.
+
+Priority applies to all tracked shows with an imported playback or at least one confirmed episode, including shows outside the watchlist. Paused, dropped and archived shows are excluded. The initial scan, an announcement and a previously listed season returning to the catalog do not create a new priority entry. Priority works with notifications disabled. Temporary errors keep the last confirmed state for ordering and display an availability warning.
+
+The dashboard shows the first planned title. Open **Serienplan** to confirm the suggested episode as watched. Once you finish all released episodes of listed seasons the show leaves the plan and stays saved if it was on the watchlist. Tracking can bring it back when a new season arrives. TMDB does not confirm individual Netflix episodes. Suggestions skip known future air dates, but may still differ from the actual catalog. Check the provider before watching.
+
+Removing a title from **Merkliste** preserves its library entry and viewing history. A tracked new season may still have priority. Removing it from **Serienplan** dismisses current priority and removes any watchlist entry. Disable tracking to prevent future automatic priority.
+
 ### How a notification is decided
 
 - The [TV provider catalog](https://developer.themoviedb.org/reference/watch-provider-tv-list) resolves provider names per region. The [season endpoint](https://developer.themoviedb.org/reference/tv-season-watch-providers) is queried separately for each included season.

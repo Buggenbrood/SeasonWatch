@@ -45,6 +45,8 @@ pages = [
     "Statistiken",
     "Einstellungen",
     "Systemprotokoll",
+    "Serienplan",
+    "Merkliste",
 ]
 statuses = [
     "Merkliste",
@@ -52,6 +54,7 @@ statuses = [
     "Auf aktuellem Stand",
     "Pausiert",
     "Abgebrochen",
+    "Nicht begonnen",
     "Abgeschlossen",
 ]
 production = {
@@ -110,6 +113,8 @@ tables = [
     "import_history",
     "availability_history",
     "notifications",
+    "watchlist",
+    "plan_priority",
 ]
 
 
@@ -123,6 +128,12 @@ def restore(obj, full=False):
         for t in reversed(tables):
             sql("delete from " + t)
         for t in tables:
+            if t not in obj and t in ("watchlist", "plan_priority"):
+                if t == "watchlist":
+                    sql(
+                        "insert into watchlist(s) select id from series where status='Merkliste' order by id"
+                    )
+                continue
             keys = [x["name"] for x in sql("pragma table_info(" + t + ")")]
             for row in obj[t]:
                 if set(row) != set(keys):
@@ -166,6 +177,7 @@ def save(f):
     old = settings()
     with tx():
         if any(c[k] != old[k] for k in ("WATCH_REGION", "WATCH_PROVIDER")):
+            sql("delete from plan_priority")
             sql("update series set baseline=0")
             sql("update seasons set known=null,available=null,ever=0,novel=0,link=null")
         for k, v in c.items():
@@ -235,6 +247,66 @@ def library(c):
             wait=any(k["wait"] for k in seasons),
         )
     return items
+
+
+def make_plan(items):
+    positions = {r["s"]: r["id"] for r in sql("select * from watchlist")}
+    arrivals = {r["k"]: r["id"] for r in sql("select * from plan_priority")}
+    played = {r["s"] for r in sql("select distinct s from watch_history")}
+    plan, wishlist = [], []
+    today = now()[:10]
+    for a in items:
+        sid = a["id"]
+        a["listed"] = sid in positions
+        if a["listed"]:
+            wishlist.append(a)
+        a["priority"] = None
+        a["planned"] = False
+        if a["archive"] or a["status"] in ("Pausiert", "Abgebrochen"):
+            continue
+        # A failed check must not change queue order. Keep the last confirmed state.
+        available = [k for k in a["seasons"] if k["known"] == 1]
+        pending = []
+        for k in available:
+            if k["done"]:
+                continue
+            unseen = [e for e in k["eps"] if not e["seen"]]
+            k["next_open"] = next(
+                (e for e in unseen if not e["air"] or e["air"] <= today), None
+            )
+            # If the episode list is incomplete we cannot infer completion.
+            if k["next_open"] or not unseen or len(k["eps"]) < k["total"]:
+                pending.append(k)
+        if a["tracked"] and (a["seen"] or sid in played):
+            a["priority"] = min(
+                (k for k in pending if k["id"] in arrivals),
+                key=lambda k: arrivals[k["id"]],
+                default=None,
+            )
+        if not (a["priority"] or a["listed"]):
+            continue
+        if not pending and (available or (a["total"] and a["seen"] >= a["total"])):
+            continue
+        if (
+            not pending
+            and a["done"]
+            and not any(k["known"] is None and not k["done"] for k in a["seasons"])
+        ):
+            continue
+        season = a["priority"] or next(iter(pending), None)
+        a["next_season"] = season
+        a["next_episode"] = season["next_open"] if season else None
+        a["planned"] = True
+        plan.append(a)
+    plan.sort(
+        key=lambda a: (
+            (0, arrivals[a["priority"]["id"]])
+            if a["priority"]
+            else (1, positions[a["id"]])
+        )
+    )
+    wishlist.sort(key=lambda a: positions[a["id"]])
+    return plan, wishlist
 
 
 def authenticated(r):
@@ -397,6 +469,10 @@ def action(r, f, bg):
                     {
                         t: [dict(x) for x in src.execute("select * from " + t)]
                         for t in tables + ["settings"]
+                        if src.execute(
+                            "select 1 from sqlite_master where type='table' and name=?",
+                            (t,),
+                        ).fetchone()
                     },
                     True,
                 )
@@ -422,6 +498,32 @@ def action(r, f, bg):
             pending.clear()
         elif op == "add":
             s = refresh(int(f["tmdb"]), True)[0]
+            with tx():
+                remember(s)
+                sql(
+                    "update series set status='Merkliste' where id=? and status='Nicht begonnen'",
+                    s,
+                )
+        elif op in ("remember", "forget", "dismiss"):
+            with tx():
+                if op == "remember":
+                    remember(s)
+                    sql(
+                        "update series set status='Merkliste' where id=? and status='Nicht begonnen'",
+                        s,
+                    )
+                else:
+                    sql("delete from watchlist where s=?", s)
+                    sql(
+                        "update series set status='Nicht begonnen' where id=? and status='Merkliste'",
+                        s,
+                    )
+                    if op == "dismiss":
+                        sql(
+                            "delete from plan_priority where k in (select id from seasons where s=?)",
+                            s,
+                        )
+            return redirect(r, url if int(f.get("p", 0)) in (9, 10) else f"/?s={s}")
         elif op == "remove":
             sql("delete from series where id=?", s)
             s = 0
@@ -431,18 +533,21 @@ def action(r, f, bg):
             last = f["lastdate"] or None
             if last:
                 date.fromisoformat(last)
-            sql(
-                "update series set status=?,favorite=?,tracked=?,archive=?,rating=?,notes=?,manual=case when lastdate is not ? then 1 else manual end,lastdate=? where id=?",
-                f["status"],
-                int("favorite" in f),
-                int("tracked" in f),
-                int("archive" in f),
-                int(f["rating"]),
-                f["notes"],
-                last,
-                last,
-                s,
-            )
+            with tx():
+                if f["status"] == "Merkliste":
+                    remember(s)
+                sql(
+                    "update series set status=?,favorite=?,tracked=?,archive=?,rating=?,notes=?,manual=case when lastdate is not ? then 1 else manual end,lastdate=? where id=?",
+                    f["status"],
+                    int("favorite" in f),
+                    int("tracked" in f),
+                    int("archive" in f),
+                    int(f["rating"]),
+                    f["notes"],
+                    last,
+                    last,
+                    s,
+                )
         elif op == "mark":
             k = int(f.get("k", 0))
             e = int(f.get("e", 0))
@@ -469,6 +574,8 @@ def action(r, f, bg):
                     )
         else:
             raise ValueError()
+        if op == "mark" and url == "/?p=9":
+            return redirect(r, url, "Folge als gesehen markiert")
         return redirect(r, "/?s=" + str(s) if s else url)
     finally:
         lock.release()
@@ -516,6 +623,7 @@ def index(
     if auth:
         job = one("select * from scheduled_jobs")
         items = library(c)
+        plan, wishlist = make_plan(items)
         history = (
             sql("select * from watch_history where s=? order by played desc", s)
             if s

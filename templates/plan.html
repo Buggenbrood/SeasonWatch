@@ -1,0 +1,60 @@
+{% macro entry(a, rank, wishlist=false, preview=false) %}
+<article class="plan-row">
+  <span class="rank">{{ rank }}</span>
+  <a class="plan-title" href="/?s={{ a.id }}">
+    {% if a.poster %}<img width="58" height="87" loading="lazy" src="https://image.tmdb.org/t/p/w154{{ a.poster }}" alt="">{% endif %}
+    <div>
+      <b>{{ a.title }}</b>
+      {% if wishlist %}
+        <p>{{ a.status }} · {{ 'Im Serienplan' if a.planned else 'Zurzeit ausgeblendet' }}</p>
+      {% elif a.next_season %}
+        {% if a.priority %}<small class="yes">Neue Staffel</small>{% endif %}
+        <p>Staffel {{ a.next_season.n }}
+        {% if a.next_episode %} · Folge {{ a.next_episode.n }} · {{ a.next_episode.title }}{% endif %}
+        {% if a.next_season.available is none %} · Verfügbarkeit aktuell unbekannt{% endif %}</p>
+      {% else %}
+        <p>{{ 'Aktuell nicht gelistet' if a.wait else 'Noch keine bestätigte Verfügbarkeit' }}</p>
+      {% endif %}
+    </div>
+  </a>
+  {% if preview %}
+    <a class="primary" href="/?p=9">Zum Serienplan</a>
+  {% elif wishlist %}
+    {{ btn('forget','Von Merkliste entfernen',a.id) }}
+  {% else %}
+    <div class="plan-actions">
+      {% if a.next_episode %}
+        {{ form('mark',a.id) }}
+        <input type="hidden" name="e" value="{{ a.next_episode.id }}">
+        <button class="primary" name="value" value="1">Folge {{ a.next_episode.n }} gesehen</button>
+        </form>
+      {% endif %}
+      {{ btn('dismiss','Aus Plan und Merkliste entfernen' if a.listed else 'Aus Plan entfernen',a.id) }}
+    </div>
+  {% endif %}
+</article>
+{% endmacro %}
+{% if p==0 %}
+  {% if plan %}
+    <h2>Als Nächstes</h2>
+    {{ entry(plan[0],1,preview=true) }}
+  {% endif %}
+{% else %}
+  <div class="plan-tabs">
+    <a href="/?p=9" class="{{ 'selected' if p==9 }}">Serienplan · {{ plan|length }}</a>
+    <a href="/?p=10" class="{{ 'selected' if p==10 }}">Merkliste · {{ wishlist|length }}</a>
+  </div>
+  {% if p==9 %}
+    <p>Neue Staffeln begonnener Serien stehen zuerst, in der Reihenfolge ihrer Erkennung. Danach folgen deine gemerkten Serien. Hast du alle bisher erschienenen Folgen gesehen, pausiert der Eintrag automatisch.</p>
+  {% else %}
+    <p>Merke dir eine Serie in ihrer Detailansicht oder füge sie über die TMDB-Suche hinzu. Deine Auswahl bleibt erhalten, auch wenn du auf aktuellem Stand bist.</p>
+  {% endif %}
+  {% for a in (plan if p==9 else wishlist) %}
+    {{ entry(a,loop.index,p==10) }}
+  {% else %}
+    <section>
+      <b>{{ 'Dein Serienplan ist leer.' if p==9 else 'Du hast noch keine Serien vorgemerkt.' }}</b>
+      <p><a href="/?p=1">Meine Serien öffnen →</a></p>
+    </section>
+  {% endfor %}
+{% endif %}
